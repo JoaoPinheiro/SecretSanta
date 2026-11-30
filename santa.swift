@@ -620,7 +620,8 @@ func run(at directory: URL, options: Options,
     }
     let active = people.filter(\.active)
     output("Inputs valid: \(people.count) people, \(active.count) active, \(Set(memberships.map(\.group)).count) exclusion groups.")
-    if history[year] == nil || options.regenerateMatches {
+    let generated = history[year] == nil || options.regenerateMatches
+    if generated {
         let participants = active.map(\.id)
         guard participants.count >= 3 else { throw InputError("At least three active participants are required.") }
         let restrictions = try drawRestrictions(participants: participants, memberships: memberships,
@@ -629,13 +630,14 @@ func run(at directory: URL, options: Options,
         guard let assignments = findAssignments(eligible: restrictions.eligible, using: &random).assignments else {
             throw InputError("No valid draw exists for these participants and restrictions.")
         }
-        try validateAssignments(assignments, participants: participants, memberships: memberships,
-                                history: history, year: config.drawYear)
         history[year] = AnnualHistory(participants: participants, assignments: assignments)
         output("\(options.regenerateMatches ? "Regenerated" : "Generated") \(assignments.count) matches for \(config.drawYear).")
     } else {
         output("Using \(history[year]!.assignments.count) saved matches for \(config.drawYear).")
     }
+    let draw = history[year]!
+    try validateAssignments(draw.assignments, participants: draw.participants,
+                            memberships: generated ? memberships : [], history: generated ? history : [:], year: config.drawYear)
     try validateHistory(history, personIDs: personIDs)
     let changed = try saveHistory(history, replacing: saved, to: historyURL)
     output(changed ? "History saved to history.json." : "History unchanged.")

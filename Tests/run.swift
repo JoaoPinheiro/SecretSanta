@@ -133,6 +133,10 @@ func runTests() throws {
             let output = try checkWithoutSending(arguments: ["--show-matches"])
             try require(output.contains("Alex, \"Al\"\nSmith"), output)
         }),
+        ("invalid current-year import is rejected before saving", {
+            try replace("history.csv", "year,giver_id,recipient_id", "year,giver_id,recipient_id\n2026,alex,alex\n2026,blair,casey\n2026,casey,blair")
+            try checkWithoutSending(error: "self-assignment or reciprocal pair", arguments: ["--show-matches"])
+        }),
         ("history ignores current group exclusions", {
             try importSavedFixture()
             try replace("history.json", "2023", "2026")
