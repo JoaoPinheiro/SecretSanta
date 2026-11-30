@@ -87,16 +87,33 @@ and the enabled sender account checked only after confirmation. Only `y` or `yes
 (case insensitive, with surrounding whitespace ignored) proceeds; blank input,
 EOF, and other responses cancel sending.
 Declining leaves the saved matches available for a later run. If all emails were
-already submitted, there is no sending prompt. Email subjects and bodies are not
+already submitted, there is no sending prompt unless `--resend` is supplied. Email subjects and bodies are not
 printed. Allow control of Mail if macOS requests it.
 
-The flags can be combined in any order:
+Flags can appear in any order:
 
 | Flag | Behavior |
 | --- | --- |
 | `--show-matches` | Display the generated or existing saved assignments. |
 | `--no-email` | Save matches and stop without checking Mail, prompting, or sending. |
+| `--resend [PERSON_ID]` | Send all saved assignments again, or only the specified participant’s assignment. Use their `id` from `people.csv`. |
 | `--regenerate-matches` | Replace the configured year's draw using current active participants and exclusions, and clear its submission records. |
+
+For example, resend only Alex’s email, or resend to everyone:
+
+```sh
+swift santa.swift --resend alex
+swift santa.swift --resend
+```
+
+Resends require an existing saved draw for the configured year and confirmation.
+They preserve assignments and submission records, use current contact details and
+email templates, and do not cause later normal runs to resend completed emails.
+A targeted resend excludes everyone else, including people with pending emails.
+`--resend` cannot be combined with `--no-email` or `--regenerate-matches`.
+`--show-matches` can still be used: `swift santa.swift --resend --show-matches`
+resends to everyone and displays the saved assignments. A following flag is never
+treated as a person ID; an optional ID must appear immediately after `--resend`.
 
 Regeneration makes everyone in the new draw eligible to receive another email,
 even if an earlier assignment was already sent. Sending still requires confirmation.
@@ -105,9 +122,6 @@ the previous history intact. Target-year CSV assignments are skipped during
 regeneration; remove outdated target-year rows from `history.csv` before subsequent
 normal runs to avoid conflicting imports. Regeneration replaces only the configured
 year; the normal CSV import can still add historical records for other years.
-
-The old `--send` flag is replaced by the default workflow. `--no-sending` has
-been renamed to `--no-email`; neither old flag is accepted.
 
 ## History and recovery
 

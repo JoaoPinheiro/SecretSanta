@@ -105,12 +105,16 @@ struct AppleMailSender {
     }
 }
 
-func prepareEmails(people: [Person], history: History, config: Configuration) throws -> [PreparedEmail] {
+func prepareEmails(people: [Person], history: History, config: Configuration,
+                   resendAll: Bool = false, resendTo: String? = nil) throws -> [PreparedEmail] {
     let year = config.drawYear
     let sender = config.senderEmail
     try validateHistory(history, personIDs: Set(people.map(\.id)))
     guard let draw = history[String(year)] else {
         throw InputError("No saved draw for \(year). Generate and save it before preparing emails.")
+    }
+    if let id = resendTo, !draw.participants.contains(id) {
+        throw InputError("No participant with ID '\(id)' in the saved draw for \(year). Use an id from people.csv.")
     }
     // Check the saved draw's structure, without applying today's groups or active flags.
     try validateAssignments(draw.assignments, participants: draw.participants,
@@ -120,7 +124,10 @@ func prepareEmails(people: [Person], history: History, config: Configuration) th
     }
     guard validAddress(sender) else { throw InputError("Configure a valid dedicated senderEmail address.") }
     let contacts = Dictionary(uniqueKeysWithValues: people.map { ($0.id, $0) })
-    return try draw.participants.sorted().filter { !draw.submittedEmails.contains($0) }.map { giver in
+    return try draw.participants.sorted().filter { giver in
+        if let id = resendTo { return giver == id }
+        return resendAll || !draw.submittedEmails.contains(giver)
+    }.map { giver in
         let person = contacts[giver]!
         guard validAddress(person.email) else {
             throw InputError("\(person.name) [\(giver)] needs a valid email address before sending.")
@@ -139,7 +146,9 @@ func submitEmails(_ messages: [PreparedEmail], history: History, year: Int, to u
         do {
             try submit(message)
             var updated = progress
-            updated[String(year)]!.submittedEmails.append(message.giverID)
+            if !updated[String(year)]!.submittedEmails.contains(message.giverID) {
+                updated[String(year)]!.submittedEmails.append(message.giverID)
+            }
             _ = try saveHistory(updated, replacing: progress, to: url)
             progress = updated
         } catch {
@@ -155,6 +164,7 @@ func askYesNo(_ prompt: String) -> Bool {
 }
 
 func runSending(at directory: URL, config: Configuration,
+                resendAll: Bool = false, resendTo: String? = nil,
                 submit: (PreparedEmail) throws -> Void,
                 checkSender: () throws -> Void = {},
                 confirm: (String) -> Bool = askYesNo,
@@ -162,7 +172,8 @@ func runSending(at directory: URL, config: Configuration,
     let people = try loadPeople(at: directory, requireActiveEmails: false)
     let url = directory.appendingPathComponent("history.json")
     let history = try loadHistory(from: url, personIDs: Set(people.map(\.id)))
-    let messages = try prepareEmails(people: people, history: history, config: config)
+    let messages = try prepareEmails(people: people, history: history, config: config,
+                                     resendAll: resendAll, resendTo: resendTo)
     guard !messages.isEmpty else {
         output("All messages for \(config.drawYear) are already recorded as submitted. Nothing to send.")
         return
@@ -545,15 +556,40 @@ struct Options {
     let showMatches: Bool
     let noEmail: Bool
     let regenerateMatches: Bool
+    let resendAll: Bool
+    let resendTo: String?
 
     init(_ arguments: [String]) throws {
-        let supported: Set<String> = ["--show-matches", "--no-email", "--regenerate-matches"]
-        guard Set(arguments).isSubset(of: supported) else {
-            throw InputError("Usage: swift santa.swift [--show-matches] [--no-email] [--regenerate-matches]")
+        let usage = "Usage: swift santa.swift [--show-matches] [--no-email] [--regenerate-matches] [--resend [PERSON_ID]]"
+        var flags = Set<String>()
+        var target: String?
+        var index = 0
+        while index < arguments.count {
+            let argument = arguments[index]
+            switch argument {
+            case "--show-matches", "--no-email", "--regenerate-matches":
+                flags.insert(argument)
+            case "--resend":
+                guard flags.insert(argument).inserted else { throw InputError(usage) }
+                // Only consume a person ID when the next argument is not a flag.
+                if index + 1 < arguments.count, !arguments[index + 1].hasPrefix("-") {
+                    index += 1
+                    guard !arguments[index].isEmpty else { throw InputError(usage) }
+                    target = arguments[index]
+                }
+            default:
+                throw InputError(usage)
+            }
+            index += 1
         }
-        showMatches = arguments.contains("--show-matches")
-        noEmail = arguments.contains("--no-email")
-        regenerateMatches = arguments.contains("--regenerate-matches")
+        showMatches = flags.contains("--show-matches")
+        noEmail = flags.contains("--no-email")
+        regenerateMatches = flags.contains("--regenerate-matches")
+        resendAll = flags.contains("--resend") && target == nil
+        resendTo = target
+        guard !(resendAll || resendTo != nil) || (!noEmail && !regenerateMatches) else {
+            throw InputError("Resend options cannot be combined with --no-email or --regenerate-matches.")
+        }
     }
 }
 
@@ -568,6 +604,14 @@ func run(at directory: URL, options: Options,
     let personIDs = Set(people.map(\.id))
     let historyURL = directory.appendingPathComponent("history.json")
     let saved = try loadHistory(from: historyURL, personIDs: personIDs)
+    if options.resendAll || options.resendTo != nil {
+        guard saved[year] != nil else {
+            throw InputError("No saved draw for \(year). Run without resend options first.")
+        }
+        if let id = options.resendTo, !saved[year]!.participants.contains(id) {
+            throw InputError("No participant with ID '\(id)' in the saved draw for \(year). Use an id from people.csv.")
+        }
+    }
     // Regeneration explicitly replaces the target year, including target-year CSV imports.
     let applicableImports = options.regenerateMatches ? imports.filter { $0.year != config.drawYear } : imports
     var history = try mergeHistory(applicableImports, into: saved, personIDs: personIDs)
@@ -605,7 +649,8 @@ func run(at directory: URL, options: Options,
         output("Sending disabled. Matches saved to history.json.")
         return
     }
-    try runSending(at: directory, config: config, submit: submit,
+    try runSending(at: directory, config: config,
+                   resendAll: options.resendAll, resendTo: options.resendTo, submit: submit,
                    checkSender: { try checkSender(config.senderEmail) }, confirm: confirm, output: output)
 }
 

@@ -287,11 +287,63 @@ func runTests() throws {
             try require(records["2024"] != nil && records["2025"] != nil, "Imports missing.")
             try require((records["2026"]?["submittedEmails"] as? [String])?.count == 6, "Default did not send.")
             try require(output.contains("Generated 6 matches") && output.contains("Submitted email to Alex."), output)
-            try require(!output.contains(" → ") && !output.contains("Subject:") && output.contains("[y/N]"), output)
+            try require(!output.contains(" -> ") && !output.contains("Subject:") && output.contains("[y/N]"), output)
             let before = try persistedSnapshot()
             let rerun = try check()
             try require(rerun.contains("Using 6 saved matches") && rerun.contains("Nothing to send"), rerun)
             try require(before == persistedSnapshot(), "Completed rerun changed state.")
+        }),
+        ("targeted and full resends preserve saved state", {
+            try check()
+            let before = try persistedSnapshot()
+            let single = try check(arguments: ["--resend", "alex"])
+            try require(single.contains("1 assignment emails are ready") && single.contains("Submitted email to Alex."), single)
+            try require(before == persistedSnapshot(), "Resend changed history or backup.")
+            let all = try check(arguments: ["--resend"])
+            try require(all.contains("Recorded 6 submissions"), all)
+            try require(before == persistedSnapshot(), "Full resend changed history.")
+            let normal = try check()
+            try require(normal.contains("Nothing to send"), normal)
+            let cancelled = try check(input: "no\n", arguments: ["--resend", "alex"])
+            try require(cancelled.contains("Sending cancelled") && !cancelled.contains("Submitted email"), cancelled)
+        }),
+        ("resend parses adjacent flags independently", {
+            try check()
+            for arguments in [["--resend", "--show-matches"], ["--show-matches", "--resend"]] {
+                let output = try check(arguments: arguments)
+                try require(output.contains("Recorded 6 submissions"), output)
+                try require(output.components(separatedBy: " -> ").count == 7, output)
+            }
+            for arguments in [["--resend", "alex", "--show-matches"], ["--show-matches", "--resend", "alex"]] {
+                let output = try check(arguments: arguments)
+                try require(output.contains("Recorded 1 submissions") && output.contains("Submitted email to Alex."), output)
+                try require(output.components(separatedBy: " -> ").count == 7, output)
+            }
+        }),
+        ("targeted resend excludes other pending participants", {
+            try check(arguments: ["--no-email"])
+            let single = try check(arguments: ["--resend", "alex"])
+            try require(single.contains("Recorded 1 submissions"), single)
+            try require((try readHistory()["2026"]?["submittedEmails"] as? [String]) == ["alex"], "Sent to other participants.")
+            let normal = try check()
+            try require(normal.contains("Recorded 5 submissions"), normal)
+        }),
+        ("invalid resend requests fail without changing history", {
+            try check(error: "No saved draw", arguments: ["--resend"])
+            try check()
+            let before = try persistedSnapshot()
+            try check(error: "No participant with ID", arguments: ["--resend", "nobody"])
+            for arguments in [["--resend", "--unknown"], ["--resend", "-x"],
+                              ["--resend", ""], ["--resend", "alex", "blair"],
+                              ["--resend", "alex", "--resend", "blair"],
+                              ["--resend", "--resend", "alex"],
+                              ["--resend-all"], ["--resend-to", "alex"]] {
+                try check(error: "Usage:", arguments: arguments)
+            }
+            for flag in ["--no-email", "--regenerate-matches"] {
+                try check(error: "cannot be combined", arguments: ["--resend", flag])
+            }
+            try require(before == persistedSnapshot(), "Invalid resend changed state.")
         }),
         ("decline, blank, EOF and unexpected input save but never send", {
             for input in ["no\n", "\n", "", "maybe\n"] {
@@ -302,11 +354,11 @@ func runTests() throws {
         }),
         ("no-email saves and shows matches; later run sends saved draw", {
             let output = try check(arguments: ["--show-matches", "--no-email"])
-            try require(output.components(separatedBy: " → ").count == 7, output)
+            try require(output.components(separatedBy: " -> ").count == 7, output)
             let before = try readHistory()
             try require((before["2026"]?["submittedEmails"] as? [String]) == [], "No-sending submitted emails.")
             let again = try check(arguments: ["--no-email", "--show-matches"])
-            let lines: (String) -> [String] = { $0.components(separatedBy: "\n").filter { $0.contains(" → ") } }
+            let lines: (String) -> [String] = { $0.components(separatedBy: "\n").filter { $0.contains(" -> ") } }
             try require(lines(output) == lines(again), "Show changed saved matches.")
             try check()
             let after = try readHistory()
